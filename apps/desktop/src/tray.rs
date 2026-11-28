@@ -11,7 +11,9 @@ use egui::{Align2, CornerRadius, Pos2, Sense, Stroke, Ui, ViewportBuilder, Viewp
 use i18n::t;
 use model::{Persona, PersonaState};
 use std::sync::{Arc, Mutex, mpsc};
-use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+#[cfg(not(target_os = "linux"))]
+use tray_icon::{TrayIcon, TrayIconBuilder};
 use ui::{Theme, icons, widgets as w};
 
 #[derive(Debug, Clone, Copy)]
