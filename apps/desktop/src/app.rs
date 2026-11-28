@@ -1366,6 +1366,11 @@ impl eframe::App for SteamApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Resizable(resizable));
+            // winit (Wayland) pins a fixed-size window's max size to its size
+            // and brings that back when it becomes resizable again, so the
+            // bigger minimum below would be larger than the maximum, which
+            // the compositor answers by closing the app. Clear it first.
+            ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(egui::Vec2::INFINITY));
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(min.into()));
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size.into()));
             // Keep it centered on the screen, like Steam's windows (an
