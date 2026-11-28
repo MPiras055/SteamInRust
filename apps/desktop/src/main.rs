@@ -24,6 +24,8 @@ mod shell;
 mod taskbar;
 mod texture_cache;
 mod tray;
+#[cfg(target_os = "linux")]
+mod tray_linux;
 mod updater;
 mod window_icon;
 
