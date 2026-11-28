@@ -52,7 +52,11 @@ struct MenuState {
 }
 
 pub struct Tray {
+    #[cfg(not(target_os = "linux"))]
     _icon: Option<TrayIcon>,
+    /// Linux: the icon lives in its own GTK thread.
+    #[cfg(target_os = "linux")]
+    linux: crate::tray_linux::Handle,
     rx: mpsc::Receiver<TrayCmd>,
     tx: Arc<Mutex<mpsc::Sender<TrayCmd>>>,
     menu: Arc<Mutex<MenuState>>,
@@ -69,6 +73,9 @@ fn tray_picture(logo: ui::brand::Logo) -> Option<tray_icon::Icon> {
 impl Tray {
     pub fn new(ctx: &egui::Context, logo: ui::brand::Logo) -> Self {
         let (tx, rx) = mpsc::channel();
+        #[cfg(target_os = "linux")]
+        let linux = crate::tray_linux::spawn(tray_picture(logo).expect("valid icon"), tx.clone(), ctx.clone());
+        #[cfg(not(target_os = "linux"))]
         let icon = TrayIconBuilder::new()
             .with_tooltip("SteamInRust")
             .with_icon(tray_picture(logo).expect("valid icon"))
@@ -89,18 +96,32 @@ impl Tray {
             }
         }));
         let menu = MenuState { height: 400.0, ..Default::default() };
-        Self { _icon: icon, rx, tx: Arc::new(Mutex::new(tx)), menu: Arc::new(Mutex::new(menu)), created: false }
+        Self {
+            #[cfg(not(target_os = "linux"))]
+            _icon: icon,
+            #[cfg(target_os = "linux")]
+            linux,
+            rx, tx: Arc::new(Mutex::new(tx)), menu: Arc::new(Mutex::new(menu)), created: false }
     }
 
     /// Show another version of the logo (picked in Settings → Appearance).
     pub fn set_icon(&self, logo: ui::brand::Logo) {
-        let (Some(tray), Some(icon)) = (&self._icon, tray_picture(logo)) else {
-            tracing::warn!("tray icon not updated: no tray icon");
-            return;
-        };
-        match tray.set_icon(Some(icon)) {
-            Ok(()) => tracing::info!("tray icon: {}", logo.key()),
-            Err(e) => tracing::warn!("tray icon not updated: {e}"),
+        #[cfg(target_os = "linux")]
+        if tray_picture(logo).is_some_and(|icon| self.linux.set_icon(icon)) {
+            tracing::info!("tray icon: {}", logo.key());
+        } else {
+            tracing::warn!("tray icon not updated");
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let (Some(tray), Some(icon)) = (&self._icon, tray_picture(logo)) else {
+                tracing::warn!("tray icon not updated: no tray icon");
+                return;
+            };
+            match tray.set_icon(Some(icon)) {
+                Ok(()) => tracing::info!("tray icon: {}", logo.key()),
+                Err(e) => tracing::warn!("tray icon not updated: {e}"),
+            }
         }
     }
 
