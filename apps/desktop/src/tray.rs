@@ -158,6 +158,12 @@ impl Tray {
 
 /// Keep the menu window alive (hidden when closed) and feed it fresh data.
 pub fn show(app: &mut SteamApp, ctx: &egui::Context) {
+    // Linux has a native menu on the icon (tray_linux.rs). This window can't
+    // wait hidden there: Wayland can't hide windows, so it would sit on the
+    // screen as an empty black square.
+    if cfg!(target_os = "linux") {
+        return;
+    }
     let open = {
         let mut m = app.tray.menu.lock().unwrap();
         m.data = snapshot(app);
