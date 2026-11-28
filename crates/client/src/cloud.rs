@@ -1213,6 +1213,9 @@ mod tests {
         if model::THIS_OS == "macos" {
             let support = directories::BaseDirs::new().unwrap().data_dir().to_path_buf();
             assert_eq!(path, support.join("unity.Klei.Oxygen Not Included").join("cloud_save_files").join("76561197960265729").join("Colony").join("Colony.sav"));
+        } else if model::THIS_OS == "linux" {
+            let home = directories::BaseDirs::new().unwrap().home_dir().to_path_buf();
+            assert_eq!(path, home.join(".config/unity3d/Klei/Oxygen Not Included/cloud_save_files/76561197960265729/Colony/Colony.sav"));
         } else {
             // No override for Windows: Documents, as before.
             assert!(path.ends_with("Klei/OxygenNotIncluded/cloud_save_files/76561197960265729/Colony/Colony.sav"));
