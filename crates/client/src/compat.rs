@@ -25,7 +25,15 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Is Steam Play offered on this system? (Only the Mac for now.)
-pub const SUPPORTED: bool = cfg!(target_os = "macos");
+pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+
+/// Can SteamInRust download and install a runner for the player (Wine on a
+/// Mac)? On Linux the player brings Proton or Wine.
+pub const CAN_INSTALL_RUNNER: bool = cfg!(target_os = "macos");
+
+#[cfg(target_os = "linux")]
+#[path = "compat_linux.rs"]
+mod linux;
 
 /// What kind of runner it is (they start differently).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +42,8 @@ pub enum Kind {
     CrossOver,
     /// A plain Wine build (WineHQ / Gcenx app, Homebrew, Game Porting Toolkit).
     Wine,
+    /// Valve's Proton (Linux): its `proton` script, `run` and a data folder.
+    Proton,
 }
 
 /// A Wine-based runner found on this computer.
@@ -105,6 +115,11 @@ pub fn install_blocker(app: &OwnedApp, cfg: &Config, found: &[Runner]) -> Option
     }
 }
 
+/// What to tell the player when there's no runner for a Windows game.
+pub fn no_runner_hint() -> &'static str {
+    if cfg!(target_os = "linux") { "Install Proton (in Steam, under Tools) or Wine to play the Windows version" } else { "Install CrossOver or Wine to play the Windows version" }
+}
+
 /// See [`install_blocker`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Blocker {
@@ -132,7 +147,11 @@ pub fn runners() -> Vec<Runner> {
         let _ = at;
         return list.clone();
     }
-    let list = scan(&search_roots(), std::env::var_os("STEAMINRUST_WINE").map(PathBuf::from));
+    let custom = std::env::var_os("STEAMINRUST_WINE").map(PathBuf::from);
+    #[cfg(target_os = "linux")]
+    let list = linux::scan(custom);
+    #[cfg(not(target_os = "linux"))]
+    let list = scan(&search_roots(), custom);
     *found = Some((Instant::now(), list.clone()));
     list
 }
@@ -165,6 +184,7 @@ pub fn rescan() -> Vec<Runner> {
 
 /// Folders apps are installed in: `/Applications`, `~/Applications`, and
 /// ours (the Wine build SteamInRust installs, see [`install_wine`]).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn search_roots() -> Vec<PathBuf> {
     let mut roots = vec![PathBuf::from("/Applications")];
     if let Some(home) = std::env::var_os("HOME") {
@@ -218,7 +238,8 @@ pub const DXVK_OFF: &str = "d3d11,d3d10core=b";
 /// Does a game in `runner` get DXVK: plain Wine (not CrossOver), with the
 /// setting on.
 pub fn wants_dxvk(runner: &Runner, cfg: &Config) -> bool {
-    runner.kind == Kind::Wine && cfg.dxvk
+    // The DXVK we download is the macOS build; Proton brings its own.
+    cfg!(target_os = "macos") && runner.kind == Kind::Wine && cfg.dxvk
 }
 
 /// The unpacked DXVK, when it has every DLL.
@@ -462,6 +483,7 @@ const PROGRAMS: &[(&str, &str, &str)] = &[
 
 /// Find runners in `roots` (folders of apps), the fixed program paths, and
 /// `custom` (`STEAMINRUST_WINE`, a wine program or a Wine app bundle).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn scan(roots: &[PathBuf], custom: Option<PathBuf>) -> Vec<Runner> {
     let mut out: Vec<Runner> = Vec::new();
     for (id, bundle, kind, rel) in BUNDLES {
@@ -607,7 +629,7 @@ pub fn crossover_bottle() -> Option<PathBuf> {
 pub fn prefix_for(runner: &Runner, app_id: AppId) -> Option<PathBuf> {
     match runner.kind {
         Kind::CrossOver => crossover_bottle(),
-        Kind::Wine => Some(prefix(app_id, &runner.id)),
+        Kind::Wine | Kind::Proton => Some(prefix(app_id, &runner.id)),
     }
 }
 
@@ -712,23 +734,30 @@ fn copy_if_changed(from: &Path, to: &Path) -> Result<(), String> {
 /// CrossOver's `wine` script takes the bottle by name (creating it first
 /// if needed, see [`ensure_prefix`]); plain Wine takes `WINEPREFIX`.
 pub fn wine_command(runner: &Runner, prefix: &Path) -> std::process::Command {
+    #[cfg(target_os = "linux")]
+    if runner.kind == Kind::Proton {
+        return linux::proton_command(runner, prefix);
+    }
     let mut cmd = std::process::Command::new(&runner.wine);
     match runner.kind {
         Kind::CrossOver => {
             cmd.arg("--bottle").arg(CROSSOVER_BOTTLE).arg("--no-convert");
         }
-        Kind::Wine => {
+        Kind::Wine | Kind::Proton => {
             cmd.env("WINEPREFIX", prefix);
         }
     }
     if std::env::var_os("WINEDEBUG").is_none() {
         cmd.env("WINEDEBUG", "-all");
     }
-    // Wine on macOS: faster syncing primitives where the build has them.
-    cmd.env("WINEMSYNC", "1").env("WINEESYNC", "1");
-    // MoltenVK (Vulkan on Metal) otherwise lists every feature on each start.
-    if std::env::var_os("MVK_CONFIG_LOG_LEVEL").is_none() {
-        cmd.env("MVK_CONFIG_LOG_LEVEL", "1");
+    #[cfg(target_os = "macos")]
+    {
+        // Wine on macOS: faster syncing primitives where the build has them.
+        cmd.env("WINEMSYNC", "1").env("WINEESYNC", "1");
+        // MoltenVK (Vulkan on Metal) otherwise lists every feature on each start.
+        if std::env::var_os("MVK_CONFIG_LOG_LEVEL").is_none() {
+            cmd.env("MVK_CONFIG_LOG_LEVEL", "1");
+        }
     }
     cmd
 }
@@ -750,8 +779,11 @@ pub fn ensure_prefix(runner: &Runner, prefix: &Path) -> Result<(), String> {
                 return Err(format!("CrossOver couldn't create the {CROSSOVER_BOTTLE} bottle ({status})"));
             }
         }
-        Kind::Wine => {
-            std::fs::create_dir_all(prefix).map_err(|e| format!("couldn't create the Wine prefix: {e}"))?;
+        Kind::Wine | Kind::Proton => {
+            // Proton makes `pfx` itself (from its own template) inside the
+            // data folder, and wants it not to exist yet.
+            let make = if runner.kind == Kind::Proton { prefix.parent().unwrap_or(prefix) } else { prefix };
+            std::fs::create_dir_all(make).map_err(|e| format!("couldn't create the Wine prefix: {e}"))?;
             let status = wine_command(runner, prefix).args(["wineboot", "-u"]).status().map_err(|e| format!("couldn't start Wine: {e}"))?;
             if !status.success() {
                 return Err(format!("Wine couldn't set up its prefix ({status})"));
@@ -851,7 +883,10 @@ mod dxvk_tests {
         let cx = Runner { kind: Kind::CrossOver, ..wine.clone() };
         let on = Config::default();
         assert!(on.dxvk, "on unless turned off");
-        assert!(wants_dxvk(&wine, &on));
+        // Only on a Mac: the DXVK we download is its build (Proton has its own).
+        assert_eq!(wants_dxvk(&wine, &on), cfg!(target_os = "macos"));
+        let proton = Runner { kind: Kind::Proton, ..wine.clone() };
+        assert!(!wants_dxvk(&proton, &on), "Proton has its own DXVK");
         assert!(!wants_dxvk(&cx, &on), "CrossOver has its own D3D11");
         assert!(!wants_dxvk(&wine, &Config { dxvk: false, ..on.clone() }));
         // Saved before the setting existed: on.

@@ -72,7 +72,7 @@ fn compat_mode(app: &OwnedApp, install_dir: &Path, os: &str, cfg: &crate::compat
         return LaunchMode::AntiCheatOnMac { anti_cheat: ac };
     }
     let Some(runner) = crate::compat::runner_for(app.app_id, cfg, runners) else {
-        return LaunchMode::Unsupported { reason: "Install CrossOver or Wine to play the Windows version".into() };
+        return LaunchMode::Unsupported { reason: crate::compat::no_runner_hint().into() };
     };
     let Some(exe) = executable_for(app, install_dir, "windows") else {
         return LaunchMode::Unsupported { reason: "no launch option for this system".into() };
@@ -407,7 +407,7 @@ pub struct CompatLaunch<'a> {
 
 /// The runner and prefix a game's Windows version uses.
 pub fn compat_runner(app: &OwnedApp) -> Result<(crate::compat::Runner, PathBuf), String> {
-    let runner = crate::compat::runner_for(app.app_id, &crate::compat::load(), &crate::compat::runners()).ok_or_else(|| "Install CrossOver or Wine to play the Windows version".to_string())?;
+    let runner = crate::compat::runner_for(app.app_id, &crate::compat::load(), &crate::compat::runners()).ok_or_else(|| crate::compat::no_runner_hint().to_string())?;
     let prefix = crate::compat::prefix_for(&runner, app.app_id).ok_or_else(|| "no place for the Wine prefix".to_string())?;
     Ok((runner, prefix))
 }
@@ -434,6 +434,9 @@ pub fn spawn_compat(app: &OwnedApp, install_dir: &Path, args: &LaunchArgs, how: 
     cmd.current_dir(&cwd).env("SteamAppId", app.app_id.to_string()).env("SteamGameId", app.app_id.to_string());
     // DirectX 10/11 through DXVK when it's in this prefix (first-time setup
     // puts it there), else Wine's own D3D11 even if DXVK's files are there.
+    if runner.kind == compat::Kind::Proton {
+        cmd.env("STEAM_COMPAT_APP_ID", app.app_id.to_string()).env("STEAM_COMPAT_INSTALL_PATH", install_dir);
+    }
     if runner.kind == compat::Kind::Wine {
         let on = compat::wants_dxvk(&runner, &compat::load()) && compat::setup_done(&prefix).contains(compat::DXVK_STEP);
         cmd.env("WINEDLLOVERRIDES", compat::dll_overrides(if on { compat::DXVK_ON } else { compat::DXVK_OFF }));

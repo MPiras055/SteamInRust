@@ -956,16 +956,19 @@ fn compatibility(ui: &mut Ui, t: &Theme) {
     let mut cfg = client::compat::load();
     let runners = client::compat::runners();
     group(ui, t, t!("Steam Play"), |ui| {
-        ui.label(w::body_m(t, t!("Windows games can run on this Mac through CrossOver or Wine. Games with anti-cheat can't."), t.text_dim));
+        let intro = if cfg!(target_os = "linux") { t!("Windows games can run on this computer through Proton or Wine. Games with anti-cheat can't.") } else { t!("Windows games can run on this Mac through CrossOver or Wine. Games with anti-cheat can't.") };
+        ui.label(w::body_m(t, intro, t.text_dim));
         if switch_row(ui, t, t!("Enable Steam Play for all other titles"), t!("Windows-only games install their Windows version and run through the default tool."), &mut cfg.other_titles) {
             let _ = client::compat::save(&cfg);
         }
-        if switch_row(ui, t, t!("Use DXVK for DirectX 10 and 11 games"), t!("Most DirectX 11 games need it to start with Wine. It's downloaded once (3 MB) the first time a game starts. CrossOver has its own and doesn't use it."), &mut cfg.dxvk) {
+        // Proton brings its own DXVK; the one we download is for the Mac.
+        if cfg!(target_os = "macos") && switch_row(ui, t, t!("Use DXVK for DirectX 10 and 11 games"), t!("Most DirectX 11 games need it to start with Wine. It's downloaded once (3 MB) the first time a game starts. CrossOver has its own and doesn't use it."), &mut cfg.dxvk) {
             let _ = client::compat::save(&cfg);
         }
         if runners.is_empty() {
             row(ui, t, t!("Compatibility tools"), "", |ui| {
-                ui.label(w::body_m(t, t!("None found. Install CrossOver (codeweavers.com) or a Wine build into Applications."), t.text_dim));
+                let none = if cfg!(target_os = "linux") { t!("None found. Install Proton from Steam (Library → Tools), or Wine from your package manager.") } else { t!("None found. Install CrossOver (codeweavers.com) or a Wine build into Applications.") };
+                ui.label(w::body_m(t, none, t.text_dim));
             }, |_| {});
         } else {
             row(ui, t, t!("Default compatibility tool"), t!("Used by Windows games that don't have their own choice in Properties → Compatibility."), |ui| {

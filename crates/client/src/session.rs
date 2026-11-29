@@ -2893,7 +2893,8 @@ impl Online {
             if let (Ok((runner, prefix)), Some(tx)) = (launch::compat_runner(app), self.launch_tx.clone()) {
                 let library = dir.parent().and_then(|c| c.parent()).and_then(|s| s.parent()).map(std::path::Path::to_path_buf);
                 let done = crate::compat::setup_done(&prefix);
-                let steps = library.as_deref().map(|l| crate::installscript::pending_windows(l, app_id, &done)).unwrap_or_default();
+                // Proton brings DirectX, Visual C++ and the rest itself.
+                let steps = library.as_deref().filter(|_| runner.kind != crate::compat::Kind::Proton).map(|l| crate::installscript::pending_windows(l, app_id, &done)).unwrap_or_default();
                 let fresh = !prefix.join("system.reg").is_file();
                 // DirectX 10/11 through DXVK on plain Wine, once per prefix.
                 let dxvk = crate::compat::wants_dxvk(&runner, &crate::compat::load()) && !done.contains(crate::compat::DXVK_STEP);
