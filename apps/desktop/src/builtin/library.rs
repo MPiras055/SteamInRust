@@ -465,6 +465,11 @@ impl Extension for Library {
             {
                 self.seen_finished.insert(*app_id);
                 match result {
+                    // A tool (Proton, a runtime) isn't a game of the library.
+                    Ok(_) if ctx.state.apps.as_ref().is_some_and(|a| !a.contains_key(app_id)) => {
+                        ctx.toast(t!("{name} is installed", name = ctx.state.app_name(*app_id).unwrap_or_default()));
+                        client::compat::rescan();
+                    }
                     Ok(_) => {
                         ctx.toast(t!("{name} is ready to play", name = ctx.state.app_name(*app_id).unwrap_or_default()));
                         ctx.act(extensions::Action::ReloadLocal);

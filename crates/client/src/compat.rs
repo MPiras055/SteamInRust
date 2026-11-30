@@ -115,6 +115,36 @@ pub fn install_blocker(app: &OwnedApp, cfg: &Config, found: &[Runner]) -> Option
     }
 }
 
+/// A Steam tool Steam Play uses (Proton, a Steam Linux Runtime), which
+/// SteamInRust can install itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tool {
+    pub app_id: AppId,
+    pub name: String,
+    pub installed: bool,
+    /// A Proton (a compatibility tool), not a runtime.
+    pub proton: bool,
+    /// The runtime this tool runs inside, by app id.
+    pub needs: Option<AppId>,
+}
+
+/// The tools SteamInRust can install, with what's installed now (Linux).
+/// Looked at most every few seconds; the settings page asks every frame.
+pub fn tools() -> Vec<Tool> {
+    static CACHE: Mutex<Option<(Instant, Vec<Tool>)>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap();
+    if let Some((at, list)) = cache.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(3)) {
+        let _ = at;
+        return list.clone();
+    }
+    #[cfg(target_os = "linux")]
+    let list = linux::tools();
+    #[cfg(not(target_os = "linux"))]
+    let list = Vec::new();
+    *cache = Some((Instant::now(), list.clone()));
+    list
+}
+
 /// What to tell the player when there's no runner for a Windows game.
 pub fn no_runner_hint() -> &'static str {
     if cfg!(target_os = "linux") { "Install Proton (in Steam, under Tools) or Wine to play the Windows version" } else { "Install CrossOver or Wine to play the Windows version" }

@@ -242,6 +242,10 @@ pub enum Command {
     ActivateKey { key: String },
     /// Install or update a game (queued; one download runs at a time).
     Install(download::InstallRequest),
+    /// Install a Steam tool (a Proton, a Steam Linux Runtime) that isn't in
+    /// the library: its info is fetched first, then it goes through the
+    /// same download queue as a game. Free tools only.
+    InstallTool(download::InstallRequest),
     PauseDownload { app_id: AppId },
     ResumeDownload { app_id: AppId },
     CancelDownload { app_id: AppId },
@@ -448,6 +452,7 @@ impl std::fmt::Debug for Command {
             Command::LoadAchievements { app_id, language } => f.debug_struct("LoadAchievements").field("app_id", app_id).field("language", language).finish(),
             Command::ActivateKey { .. } => f.debug_struct("ActivateKey").field("key", &"[REDACTED]").finish(),
             Command::Install(req) => f.debug_tuple("Install").field(req).finish(),
+            Command::InstallTool(req) => f.debug_tuple("InstallTool").field(req).finish(),
             Command::PauseDownload { app_id } => f.debug_struct("PauseDownload").field("app_id", app_id).finish(),
             Command::ResumeDownload { app_id } => f.debug_struct("ResumeDownload").field("app_id", app_id).finish(),
             Command::CancelDownload { app_id } => f.debug_struct("CancelDownload").field("app_id", app_id).finish(),

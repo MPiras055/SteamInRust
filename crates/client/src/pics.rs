@@ -184,6 +184,16 @@ pub async fn raw_app_info(conn: &Connection, id: AppId) -> Option<vdf::Obj> {
     None
 }
 
+/// One app's info from Steam's public data, without owning it (a tool such
+/// as Proton or a Steam Linux Runtime). Falls back to the access-token request.
+pub async fn public_app(conn: &Connection, id: AppId) -> Option<OwnedApp> {
+    if let Some(app) = app_info(conn, &[id], &HashMap::new()).await.ok()?.into_iter().find(|a| a.app_id == id && a.name != "Unknown" && !a.depots.is_empty()) {
+        return Some(app);
+    }
+    let info = raw_app_info(conn, id).await?;
+    parse_app(id, &vdf::write(&vdf::Obj::default().with_obj("appinfo", info))).filter(|a| !a.depots.is_empty())
+}
+
 /// Names of any apps, from their public info (no ownership needed).
 pub async fn names(conn: &Connection, ids: &[AppId]) -> Result<Vec<(AppId, String)>> {
     let apps = app_info(conn, ids, &HashMap::new()).await?;

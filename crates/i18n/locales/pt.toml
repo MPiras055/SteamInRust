@@ -3427,3 +3427,7 @@
 "Uses {name}. Games with anti-cheat can't run through Proton from here." = "Usa {name}. Jogos com anti-cheat não podem rodar pelo Proton a partir daqui."
 "No Proton or Wine found. Install Proton from Steam (Library → Tools) or Wine, then open this tab again." = "Nem Proton nem Wine encontrados. Instale o Proton pelo Steam (Biblioteca → Ferramentas) ou o Wine e abra esta aba novamente."
 "Installed: the Linux version." = "Instalada: a versão de Linux."
+"Get compatibility tools" = "Obter ferramentas de compatibilidade"
+"Proton and the Steam Linux Runtimes it runs in, downloaded from Steam into your library. A Proton comes with the runtime it needs." = "O Proton e os Steam Linux Runtime em que ele roda, baixados do Steam para a sua biblioteca. O Proton vem com o runtime de que precisa."
+"Already installed" = "Já instalado"
+"{name} is installed" = "{name} está instalado"

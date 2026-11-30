@@ -156,6 +156,35 @@ pub(super) fn data_dir(prefix: &Path) -> PathBuf {
     prefix.parent().unwrap_or(prefix).to_path_buf()
 }
 
+/// Tools Steam gives to everyone, that Steam Play uses: (app id, name, is a
+/// Proton, the Steam Linux Runtime it needs). Proton runs inside its runtime.
+const TOOLS: &[(u32, &str, bool, u32)] = &[
+    (3658110, "Proton 10.0", true, 1628350),
+    (1493710, "Proton Experimental", true, 4183110),
+    (1628350, "Steam Linux Runtime 3.0 (sniper)", false, 0),
+    (4183110, "Steam Linux Runtime 4.0", false, 0),
+    (1391110, "Steam Linux Runtime 2.0 (soldier)", false, 0),
+];
+
+/// The tools above and whether each is installed in one of Steam's libraries.
+pub(super) fn tools() -> Vec<super::Tool> {
+    let libraries = library_dirs();
+    TOOLS
+        .iter()
+        .map(|&(app_id, name, proton, needs)| super::Tool { app_id, name: name.to_string(), installed: tool_installed(app_id, &libraries), proton, needs: (needs != 0).then_some(needs) })
+        .collect()
+}
+
+/// Is app `id` installed: an app manifest naming a folder that exists.
+fn tool_installed(id: u32, libraries: &[PathBuf]) -> bool {
+    libraries.iter().any(|lib| {
+        let steamapps = lib.join("steamapps");
+        let Some(acf) = std::fs::read_to_string(steamapps.join(format!("appmanifest_{id}.acf"))).ok().and_then(|t| vdf::parse(&t).ok()) else { return false };
+        let Some(dir) = acf.path(&["AppState"]).and_then(|a| a.str("installdir")).map(str::to_string) else { return false };
+        !dir.is_empty() && !dir.contains(['/', '\\']) && dir != ".." && steamapps.join("common").join(dir).is_dir()
+    })
+}
+
 /// What Proton calls the Steam folder (`STEAM_COMPAT_CLIENT_INSTALL_PATH`).
 pub(super) fn client_dir() -> PathBuf {
     local::find_steam_root().unwrap_or_else(|| crate::store::config_dir())

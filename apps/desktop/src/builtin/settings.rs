@@ -218,7 +218,7 @@ impl Extension for Settings {
                 Section::Notifications => notifications(ui, &t, &self.flags),
                 Section::Library => library(ui, &t, ctx),
                 Section::Downloads => downloads(ui, &t, ctx, &self.flags),
-                Section::Compatibility => compatibility(ui, &t),
+                Section::Compatibility => compatibility(ui, &t, ctx),
                 Section::Cloud => cloud(ui, &t, &self.flags),
                 Section::Accessibility => accessibility(ui, &t, ctx),
                 Section::Appearance => self.appearance(ui, &t, ctx),
@@ -952,7 +952,7 @@ fn downloads(ui: &mut Ui, t: &Theme, ctx: &mut Ctx, flags: &SharedFlags) {
 
 /// Steam Play, like Steam's Compatibility settings: the runners found on
 /// this Mac, the default one, and whether Windows-only games use it.
-fn compatibility(ui: &mut Ui, t: &Theme) {
+fn compatibility(ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
     let mut cfg = client::compat::load();
     let runners = client::compat::runners();
     group(ui, t, t!("Steam Play"), |ui| {
@@ -992,6 +992,50 @@ fn compatibility(ui: &mut Ui, t: &Theme) {
             ui.label(w::body_s(t, t!("This copy has no Windows steamclient: Windows games start without achievements or cloud saves."), t.danger));
         }
     });
+    get_tools(ui, t, ctx);
+}
+
+/// Linux: install Proton and the Steam Linux Runtimes it runs in, from Steam.
+fn get_tools(ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
+    let tools = client::compat::tools();
+    if tools.is_empty() {
+        return;
+    }
+    group(ui, t, t!("Get compatibility tools"), |ui| {
+        ui.label(w::body_m(t, t!("Proton and the Steam Linux Runtimes it runs in, downloaded from Steam into your library. A Proton comes with the runtime it needs."), t.text_dim));
+        for tool in tools.iter().filter(|x| x.proton).chain(tools.iter().filter(|x| !x.proton)) {
+            row(ui, t, &tool.name, "", |ui| {
+                if tool.installed {
+                    ui.label(w::body_m(t, t!("Already installed"), t.text_dim));
+                } else if w::button(ui, t, Some(icons::DOWNLOAD), t!("Install"), w::Kind::Secondary, w::Size::Sm).clicked() {
+                    install_tool(ctx, tool, &tools);
+                }
+            }, |_| {});
+        }
+    });
+}
+
+/// Queue a tool, after the runtime it needs (when that isn't installed).
+fn install_tool(ctx: &mut Ctx, tool: &client::compat::Tool, all: &[client::compat::Tool]) {
+    let library = ctx.local.libraries.first().cloned().unwrap_or_else(|| ctx.local.steam_root.clone());
+    let steam_root = if ctx.local.steam_root.as_os_str().is_empty() { library.clone() } else { ctx.local.steam_root.clone() };
+    let request = |app_id| {
+        Command::InstallTool(client::download::InstallRequest {
+            app_id,
+            library: library.clone(),
+            steam_root: steam_root.clone(),
+            branch: "public".into(),
+            language: "english".into(),
+            skip_dlc: vec![],
+            add_dlc: vec![],
+            os: String::new(),
+        })
+    };
+    if let Some(runtime) = tool.needs.filter(|id| all.iter().any(|x| x.app_id == *id && !x.installed)) {
+        ctx.send(request(runtime));
+    }
+    ctx.send(request(tool.app_id));
+    ctx.toast(t!("Added to downloads"));
 }
 
 fn cloud(ui: &mut Ui, t: &Theme, flags: &SharedFlags) {

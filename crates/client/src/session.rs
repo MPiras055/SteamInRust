@@ -337,6 +337,9 @@ struct Online {
     clans: HashMap<SteamId, crate::community_actions::ClanRelationship>,
     personas: HashMap<SteamId, Persona>,
     apps: HashMap<AppId, OwnedApp>,
+    /// Tools being installed (Proton, Steam Linux Runtimes): not in the
+    /// library, so kept apart from `apps`, but downloaded the same way.
+    tools: HashMap<AppId, OwnedApp>,
     playing: Option<AppId>,
     /// Process ids of games we started.
     running: HashMap<AppId, u32>,
@@ -487,6 +490,7 @@ async fn online(
         clans: HashMap::new(),
         personas: HashMap::new(),
         apps: HashMap::new(),
+        tools: HashMap::new(),
         playing: None,
         running: HashMap::new(),
         cell_id: info.cell_id,
@@ -1162,6 +1166,32 @@ async fn online(
                     st.pump(sink, &dl_tx);
                     st.save_downloads();
                 }
+                Some(Command::InstallTool(req)) => {
+                    let app_id = req.app_id;
+                    let running = st.active.as_ref().is_some_and(|(a, p)| *a == app_id && !p.cancel.load(std::sync::atomic::Ordering::Relaxed));
+                    if !running && !st.queue.iter().any(|q| q.app_id == app_id) && !st.apps.contains_key(&app_id) {
+                        let os = crate::download::target_os(&req);
+                        let found = match st.tools.get(&app_id) {
+                            Some(app) => Some(app.clone()),
+                            None => crate::pics::public_app(&st.conn, app_id).await,
+                        };
+                        match found {
+                            Some(app) => match crate::download::ensure_tool_access(&st.conn, &app, &os).await {
+                                Ok(()) => {
+                                    // So the Downloads page can say what it is.
+                                    sink(Event::AppNames(vec![(app_id, app.name.clone())]));
+                                    st.tools.insert(app_id, app);
+                                    store::remember_library(&req.library);
+                                    st.queue.push_back(req);
+                                }
+                                Err(e) => sink(Event::Error(format!("Couldn't get {}: {e}", app.name))),
+                            },
+                            None => sink(Event::Error(format!("Steam has no information about tool {app_id}"))),
+                        }
+                    }
+                    st.pump(sink, &dl_tx);
+                    st.save_downloads();
+                }
                 Some(Command::PauseDownload { app_id }) => {
                     st.auto_paused = false;
                     st.with_progress(app_id, |p| p.paused.store(true, std::sync::atomic::Ordering::Relaxed));
@@ -1172,7 +1202,7 @@ async fn online(
                     // restart) may have left files: they go too.
                     let running = st.active.as_ref().is_some_and(|a| a.0 == app_id);
                     let queued = st.queue.iter().find(|q| q.app_id == app_id).filter(|_| !running).cloned();
-                    if let (Some(req), Some(app)) = (queued, st.apps.get(&app_id).cloned()) {
+                    if let (Some(req), Some(app)) = (queued, st.apps.get(&app_id).or_else(|| st.tools.get(&app_id)).cloned()) {
                         tokio::task::spawn_blocking(move || crate::download::discard(&req, &app));
                     }
                     st.queue.retain(|q| q.app_id != app_id);
@@ -2093,7 +2123,7 @@ impl Online {
         sink(Event::DownloadQueue(self.queue.iter().map(|q| q.app_id).collect()));
         let Some(req) = next else { return };
         let app_id = req.app_id;
-        let Some(app) = self.apps.get(&app_id).cloned() else {
+        let Some(app) = self.apps.get(&app_id).or_else(|| self.tools.get(&app_id)).cloned() else {
             let _ = done.send((app_id, Err("Your library is still loading. Try again in a moment.".into())));
             return;
         };
@@ -2169,7 +2199,8 @@ impl Online {
     }
 
     fn save_downloads(&self) {
-        let list: Vec<&crate::download::InstallRequest> = self.active_req.iter().chain(self.queue.iter()).collect();
+        // Tools aren't saved: their info is fetched when they're asked for.
+        let list: Vec<&crate::download::InstallRequest> = self.active_req.iter().chain(self.queue.iter()).filter(|r| !self.tools.contains_key(&r.app_id)).collect();
         let path = self.downloads_path();
         if list.is_empty() {
             let _ = std::fs::remove_file(&path);
