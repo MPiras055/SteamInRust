@@ -215,6 +215,9 @@ the QR code with the Steam Mobile app.
 | `SHA256SUMS.txt` | Checksums for both Windows files |
 | `SteamInRust-<version>-macos.dmg` | **macOS 11 or later on Apple Silicon** (Apple Silicon and Intel games) — drag SteamInRust to Applications; it updates itself. To remove it, drag it to the Bin |
 | `SHA256SUMS-macos.txt` | Checksum for the disk image |
+| `SteamInRust-<version>-linux-x86_64.tar.gz` | **Linux (64-bit), preview** — unpack it and run `./install.sh` (installs for your user into `~/.local`; `./install.sh --uninstall` removes it) |
+| `SteamInRust-<version>-x86_64.AppImage` | **Linux (64-bit), preview** — a single file, no install: make it executable and run it |
+| `SHA256SUMS-linux.txt` | Checksums for the Linux files |
 
 > **Note on Windows:** SmartScreen may warn about a new unsigned app. Click
 > **More info → Run anyway**.
@@ -224,6 +227,27 @@ the QR code with the Steam Mobile app.
 > with **right-click → Open → Open**, or allow it in **System Settings → Privacy
 > & Security → Open Anyway**. New installs go to Steam's usual folder
 > (`~/Library/Application Support/Steam`) unless you pick another.
+
+> **Note on Linux (preview):** needs GTK 3 (installed on most desktops) and, for
+> the tray icon on GNOME, the AppIndicator extension. It doesn't update itself:
+> it tells you when a new version is out and opens the release page. Closing the
+> window quits the app on Wayland (windows can't be hidden there). Not yet on
+> Linux: Steam's overlay, achievements and cloud saves inside games, and
+> screenshots by key.
+
+### Windows games on Linux (Proton)
+
+Games that only have a Windows version install and play like any other, through
+[Proton](https://github.com/ValveSoftware/Proton) or Wine:
+
+- Proton versions from your Steam library (and `compatibilitytools.d`, such as
+  GE-Proton) are found on their own. They start inside the Steam Linux Runtime
+  they ask for, like the official client does.
+- **Settings → Compatibility → Get compatibility tools** installs Proton and its
+  runtime from Steam without the Steam client. Pick the default tool there, or
+  force one for a single game in **Properties → Compatibility**.
+- Games with anti-cheat (VAC, Easy Anti-Cheat, BattlEye…) stay with the official
+  Steam client.
 
 ### Windows games on a Mac (Steam Play)
 
@@ -345,8 +369,16 @@ cargo run                   # sign in with your account
 cargo run -- --demo         # sample data, no sign-in
 cargo test --workspace
 cargo xtask steamclient32   # the DLL for 32-bit games (needs a 32-bit MinGW)
-cargo xtask package         # installer and portable zip (macOS: a .dmg) in target/package/dist
+cargo xtask package         # installer and portable zip (macOS: a .dmg, Linux: a tarball and an AppImage) in target/package/dist
 ```
+
+On Linux, install the development packages first (names for Debian and Ubuntu:
+`libgtk-3-dev libasound2-dev libdbus-1-dev libxdo-dev libayatana-appindicator3-dev
+libxkbcommon-dev libwayland-dev libudev-dev pkg-config cmake perl make`; Fedora:
+`gtk3-devel alsa-lib-devel dbus-devel libayatana-appindicator-gtk3-devel
+libxdo-devel`), and set `RUSTUP_TOOLCHAIN=stable`, because `rust-toolchain.toml`
+names the Windows toolchain. OpenSSL is built into the app. The AppImage needs
+[`appimagetool`](https://github.com/AppImage/appimagetool) (`APPIMAGETOOL=/path`).
 
 On macOS, install the Xcode command line tools (`xcode-select --install`), then
 tell rustup to use the Mac's own toolchain in the project folder, once:
