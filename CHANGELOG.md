@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.18.0](https://github.com/MPiras055/SteamInRust/compare/v0.17.1...v0.18.0) (2026-11-30)
+
+
+### New
+
+* build on Linux (winit x11/wayland backends, Linux cloud-save test) ([3a575d0](https://github.com/MPiras055/SteamInRust/commit/3a575d08d07f245e80c288f7240ba8b0555cac26))
+* install Proton and Steam Linux Runtimes from Steam (Linux) ([69644d2](https://github.com/MPiras055/SteamInRust/commit/69644d2df65983feeff1544a8bbb95aaab5b8e1e))
+* Linux packaging (tarball with installer, AppImage, checksums) ([8d20de6](https://github.com/MPiras055/SteamInRust/commit/8d20de6f49af64f83af8fc8d8aa9f2473361438b))
+* Linux support (preview) ([ab990a3](https://github.com/MPiras055/SteamInRust/commit/ab990a30a7bfaf5b10db9328eace17b04cdb1a6c))
+* more Proton versions, only real Steam tools, runtime installed with its Proton ([eef6d8d](https://github.com/MPiras055/SteamInRust/commit/eef6d8d5c48781144332843371fd6002fce7a432))
+* start Proton inside the Steam Linux Runtime it asks for ([ff361c2](https://github.com/MPiras055/SteamInRust/commit/ff361c211c6e4c6a1e636caa3802769154a8d71c))
+* Steam Play on Linux through Proton and Wine ([a9a23b7](https://github.com/MPiras055/SteamInRust/commit/a9a23b7d6b6e8f6c69a28200336952e9e724cb97))
+* steam:// links on Linux ([777da9e](https://github.com/MPiras055/SteamInRust/commit/777da9e87885e4d4b228308c3a18fce2ad1f7622))
+* tray icon with a menu on Linux ([ed06c80](https://github.com/MPiras055/SteamInRust/commit/ed06c8039833b05477ace5553f0bb591b3c85f88))
+
+
+### Fixes
+
+* build OpenSSL into the Linux app so one build runs on every distribution ([3bc1c8a](https://github.com/MPiras055/SteamInRust/commit/3bc1c8a348d64bb737f58efa8f134be2296da25b))
+* closing right after sign-in on Wayland (clear the max window size) ([ba782ce](https://github.com/MPiras055/SteamInRust/commit/ba782ce27c4c37e4a2631ed9d2cdc108ac186e4b))
+* Linux black window, close behaviour and launcher icon ([f31bc80](https://github.com/MPiras055/SteamInRust/commit/f31bc8000ab1af18ee749f91ff82ed282f14a8ba))
+* Linux update check looks for the Linux files; README for Linux ([c02a7e5](https://github.com/MPiras055/SteamInRust/commit/c02a7e548f9339ab29d5e446297759bdb04d88d8))
+* make a game's launch program executable before starting it (Linux/macOS) ([bb25a77](https://github.com/MPiras055/SteamInRust/commit/bb25a7799d6eadcf3f92bc6d5a8833b5ddb88f1a))
+
 ## [0.17.1](https://github.com/madonchik123/SteamInRust/compare/v0.17.0...v0.17.1) (2026-11-28)
 
 
