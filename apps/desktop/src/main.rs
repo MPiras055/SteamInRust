@@ -24,6 +24,8 @@ mod shell;
 mod taskbar;
 mod texture_cache;
 mod tray;
+#[cfg(target_os = "linux")]
+mod tray_linux;
 mod updater;
 mod window_icon;
 
@@ -81,6 +83,10 @@ fn main() -> eframe::Result {
     if app::offscreen() {
         viewport = viewport.with_position(app::OFFSCREEN_POS);
     }
+    // Linux matches the window to its launcher (name and icon) by this, which
+    // is the .desktop file's name.
+    #[cfg(target_os = "linux")]
+    let viewport = viewport.with_app_id("steaminrust");
     // The Windows title bar, if the player chose it (needed before the window).
     chrome::load_windows_frame();
     let options = eframe::NativeOptions {

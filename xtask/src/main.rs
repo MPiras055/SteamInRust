@@ -5,6 +5,9 @@
 //!                                SHA256SUMS.txt. The release workflows run it.
 //!                                On macOS: SteamInRust.app in a .dmg and
 //!                                SHA256SUMS-macos.txt.
+//!                                On Linux: a tarball with an install script,
+//!                                an AppImage (needs appimagetool) and
+//!                                SHA256SUMS-linux.txt.
 //!   cargo xtask steamclient32    the 32-bit steamclient DLL for 32-bit games,
 //!     [--release]                where a debug/release build of the app finds it.
 //!   cargo xtask steamclient-mac  macOS: steamclient.dylib for Apple and Intel
@@ -20,6 +23,9 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[cfg(target_os = "linux")]
+mod linux;
 
 type Result<T = ()> = std::result::Result<T, String>;
 
@@ -102,12 +108,15 @@ fn steamclient32(release: bool) -> Result<PathBuf> {
 fn package() -> Result {
     #[cfg(target_os = "macos")]
     return package_macos();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return linux::package();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     package_windows()
 }
 
 /// Windows: the setup with the app inside, a portable zip and checksums.
 #[cfg(not(target_os = "macos"))]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn package_windows() -> Result {
     let root = root();
     let version = version(&root)?;
@@ -354,6 +363,7 @@ fn icns(png: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(not(target_os = "macos"))]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 /// Zip every file directly inside `dir` (the stage folder is flat).
 fn zip_dir(dir: &Path, out: &Path) -> Result {
     let file = fs::File::create(out).map_err(|e| e.to_string())?;

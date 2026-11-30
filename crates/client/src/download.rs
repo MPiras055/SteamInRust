@@ -140,6 +140,34 @@ pub(crate) async fn depot_key(conn: &Connection, app: AppId, depot: u32) -> Resu
     Ok(r.depot_encryption_key().to_vec())
 }
 
+/// Make sure this account can download a tool (Proton, a Steam Linux
+/// Runtime): Steam gives these to everyone, but the account may not hold the
+/// license yet, which the official client asks for the first time one is
+/// needed. Tries a depot key first; on "license" asks for the free license
+/// and tries again.
+pub async fn ensure_tool_access(conn: &Connection, app: &OwnedApp, os: &str) -> Result<(), String> {
+    let Some(depot) = app.depots.iter().find(|d| !d.shared_install && d.dlc_app.is_none() && model::os_matches(&d.os, os)) else {
+        return Err(format!("{} has no downloadable content for {}", app.name, os_name(os)));
+    };
+    let Err(first) = depot_key(conn, app.app_id, depot.id).await else { return Ok(()) };
+    if !first.contains("license") {
+        return Err(first);
+    }
+    let reply = conn.request(emsg::CLIENT_REQUEST_FREE_LICENSE, &CMsgClientRequestFreeLicense { appids: vec![app.app_id] }).await.map_err(|e| e.to_string())?;
+    let r: CMsgClientRequestFreeLicenseResponse = reply.body().map_err(|e| e.to_string())?;
+    if r.eresult() != 1 {
+        return Err(eresult::describe(r.eresult() as i32, &app.name));
+    }
+    // The license takes a moment to count.
+    for _ in 0..5 {
+        if depot_key(conn, app.app_id, depot.id).await.is_ok() {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    Err(format!("{} isn't available to this account", app.name))
+}
+
 pub(crate) async fn request_code(conn: &Connection, app: AppId, depot: u32, gid: u64, branch: &str) -> u64 {
     conn.call::<_, CContentServerDirectoryGetManifestRequestCodeResponse>(
         "ContentServerDirectory.GetManifestRequestCode#1",

@@ -583,17 +583,20 @@ impl Library {
         let runners = client::compat::runners();
         let has_windows = owned.is_none_or(|o| o.runs_on("windows"));
         let anti_cheat = owned.is_some_and(|o| o.categories.contains(&8));
-        section(ui, t, t!("Steam Play"), t!("Play the Windows version of this game through CrossOver or Wine."), |ui| {
+        let about = if cfg!(target_os = "linux") { t!("Play the Windows version of this game through Proton or Wine.") } else { t!("Play the Windows version of this game through CrossOver or Wine.") };
+        section(ui, t, t!("Steam Play"), about, |ui| {
             if !has_windows {
                 ui.label(w::body_s(t, t!("This game has no Windows version."), t.text_dim));
                 return;
             }
             if anti_cheat {
-                ui.label(w::body_s(t, t!("Uses {name}. Games with anti-cheat can't run on a Mac.", name = "Valve Anti-Cheat"), t.danger));
+                let msg = if cfg!(target_os = "linux") { t!("Uses {name}. Games with anti-cheat can't run through Proton from here.", name = "Valve Anti-Cheat") } else { t!("Uses {name}. Games with anti-cheat can't run on a Mac.", name = "Valve Anti-Cheat") };
+                ui.label(w::body_s(t, msg, t.danger));
                 return;
             }
             if runners.is_empty() {
-                ui.label(w::body_s(t, t!("No CrossOver or Wine found. Install CrossOver (codeweavers.com) or a Wine build, then open this tab again."), t.text_dim));
+                let none = if cfg!(target_os = "linux") { t!("No Proton or Wine found. Install Proton from Steam (Library → Tools) or Wine, then open this tab again.") } else { t!("No CrossOver or Wine found. Install CrossOver (codeweavers.com) or a Wine build, then open this tab again.") };
+                ui.label(w::body_s(t, none, t.text_dim));
                 if w::button(ui, t, Some(icons::REFRESH), t!("Look again"), w::Kind::Secondary, w::Size::Sm).clicked() {
                     client::compat::rescan();
                 }
@@ -623,7 +626,8 @@ impl Library {
                 let windows = client::compat::installed_platform(app, &g.install_dir).is_some();
                 let wants = owned.is_some_and(|o| super::steam_play_runner(o).is_some());
                 ui.add_space(6.0);
-                let now = if windows { t!("Installed: the Windows version (Steam Play).") } else { t!("Installed: the version for this Mac.") };
+                let native = if cfg!(target_os = "linux") { t!("Installed: the Linux version.") } else { t!("Installed: the version for this Mac.") };
+                let now = if windows { t!("Installed: the Windows version (Steam Play).") } else { native };
                 ui.label(w::body_s(t, now, t.text_dim));
                 if windows != wants {
                     ui.label(w::body_s(t, t!("Uninstall and install it again to switch versions."), t.danger));

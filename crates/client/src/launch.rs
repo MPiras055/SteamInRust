@@ -72,7 +72,7 @@ fn compat_mode(app: &OwnedApp, install_dir: &Path, os: &str, cfg: &crate::compat
         return LaunchMode::AntiCheatOnMac { anti_cheat: ac };
     }
     let Some(runner) = crate::compat::runner_for(app.app_id, cfg, runners) else {
-        return LaunchMode::Unsupported { reason: "Install CrossOver or Wine to play the Windows version".into() };
+        return LaunchMode::Unsupported { reason: crate::compat::no_runner_hint().into() };
     };
     let Some(exe) = executable_for(app, install_dir, "windows") else {
         return LaunchMode::Unsupported { reason: "no launch option for this system".into() };
@@ -407,7 +407,7 @@ pub struct CompatLaunch<'a> {
 
 /// The runner and prefix a game's Windows version uses.
 pub fn compat_runner(app: &OwnedApp) -> Result<(crate::compat::Runner, PathBuf), String> {
-    let runner = crate::compat::runner_for(app.app_id, &crate::compat::load(), &crate::compat::runners()).ok_or_else(|| "Install CrossOver or Wine to play the Windows version".to_string())?;
+    let runner = crate::compat::runner_for(app.app_id, &crate::compat::load(), &crate::compat::runners()).ok_or_else(|| crate::compat::no_runner_hint().to_string())?;
     let prefix = crate::compat::prefix_for(&runner, app.app_id).ok_or_else(|| "no place for the Wine prefix".to_string())?;
     Ok((runner, prefix))
 }
@@ -434,6 +434,9 @@ pub fn spawn_compat(app: &OwnedApp, install_dir: &Path, args: &LaunchArgs, how: 
     cmd.current_dir(&cwd).env("SteamAppId", app.app_id.to_string()).env("SteamGameId", app.app_id.to_string());
     // DirectX 10/11 through DXVK when it's in this prefix (first-time setup
     // puts it there), else Wine's own D3D11 even if DXVK's files are there.
+    if runner.kind == compat::Kind::Proton {
+        cmd.env("STEAM_COMPAT_APP_ID", app.app_id.to_string()).env("STEAM_COMPAT_INSTALL_PATH", install_dir);
+    }
     if runner.kind == compat::Kind::Wine {
         let on = compat::wants_dxvk(&runner, &compat::load()) && compat::setup_done(&prefix).contains(compat::DXVK_STEP);
         cmd.env("WINEDLLOVERRIDES", compat::dll_overrides(if on { compat::DXVK_ON } else { compat::DXVK_OFF }));
@@ -497,6 +500,7 @@ fn command(app: &OwnedApp, install_dir: &Path, extra_args: &str, connect: &[Stri
     } else {
         install_dir.join(normalize(&opt.working_dir))
     };
+    make_executable(&exe, install_dir);
     tracing::info!("launching {} ({})", app.name, exe.display());
 
     let mut cmd = Command::new(&exe);
@@ -508,6 +512,26 @@ fn command(app: &OwnedApp, install_dir: &Path, extra_args: &str, connect: &[Stri
         .env("SteamGameId", app.app_id.to_string());
     Ok(cmd)
 }
+
+/// Steam marks a game's launch program as executable before starting it,
+/// because some depots ship it without the flag (which would make starting
+/// it fail with "permission denied"). Only a real file inside the game's
+/// own folder is touched.
+#[cfg(unix)]
+fn make_executable(exe: &Path, install_dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if !exe.starts_with(install_dir) || exe.components().any(|c| c == std::path::Component::ParentDir) {
+        return;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(exe) else { return };
+    let mode = meta.permissions().mode();
+    if meta.is_file() && mode & 0o111 == 0 {
+        let _ = std::fs::set_permissions(exe, std::fs::Permissions::from_mode(mode | 0o755));
+    }
+}
+
+#[cfg(not(unix))]
+fn make_executable(_: &Path, _: &Path) {}
 
 fn normalize(p: &str) -> String {
     if cfg!(windows) { p.replace('/', "\\") } else { p.replace('\\', "/") }
@@ -1403,6 +1427,28 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_launch_program_is_made_executable_inside_the_game_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("sir-exec-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let game = dir.join("game");
+        std::fs::write(&game, b"x").unwrap();
+        std::fs::set_permissions(&game, std::fs::Permissions::from_mode(0o644)).unwrap();
+        make_executable(&game, &dir);
+        assert_eq!(mode(&game), 0o755);
+        // Not outside the game's folder.
+        let outside = std::env::temp_dir().join(format!("sir-exec-outside-{}", std::process::id()));
+        std::fs::write(&outside, b"x").unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o644)).unwrap();
+        make_executable(&outside, &dir);
+        assert_eq!(mode(&outside), 0o644);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&outside);
+    }
 
     #[cfg(not(windows))]
     #[test]

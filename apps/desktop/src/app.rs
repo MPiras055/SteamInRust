@@ -70,6 +70,12 @@ pub struct Prefs {
     pub fps_corner: crate::builtin::settings::FpsCorner,
 }
 
+/// Whether the window can be hidden (to the tray). Wayland has no way to: the
+/// window would stay on screen, unpainted.
+pub fn window_can_hide() -> bool {
+    !(cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some())
+}
+
 /// `--offscreen`: keep the window far off the screen (previews and
 /// screenshots of a test copy, which then never shows on the desktop).
 pub fn offscreen() -> bool {
@@ -848,7 +854,7 @@ impl SteamApp {
         if self.state.phase != Phase::LoggedIn {
             return;
         }
-        if std::mem::take(&mut self.launch_only) && !self.hidden {
+        if std::mem::take(&mut self.launch_only) && !self.hidden && window_can_hide() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.hidden = true;
         }
@@ -1306,7 +1312,7 @@ impl eframe::App for SteamApp {
 
         // Closing the window hides it in the tray (like Steam) unless "Exit" was chosen.
         let signed_in_now = self.state.phase == Phase::LoggedIn;
-        if ctx.input(|i| i.viewport().close_requested()) && self.prefs.close_to_tray && signed_in_now && !self.exiting {
+        if ctx.input(|i| i.viewport().close_requested()) && self.prefs.close_to_tray && window_can_hide() && signed_in_now && !self.exiting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.hidden = true;
@@ -1366,6 +1372,11 @@ impl eframe::App for SteamApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Resizable(resizable));
+            // winit (Wayland) pins a fixed-size window's max size to its size
+            // and brings that back when it becomes resizable again, so the
+            // bigger minimum below would be larger than the maximum, which
+            // the compositor answers by closing the app. Clear it first.
+            ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(egui::Vec2::INFINITY));
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(min.into()));
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size.into()));
             // Keep it centered on the screen, like Steam's windows (an

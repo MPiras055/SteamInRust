@@ -337,6 +337,9 @@ struct Online {
     clans: HashMap<SteamId, crate::community_actions::ClanRelationship>,
     personas: HashMap<SteamId, Persona>,
     apps: HashMap<AppId, OwnedApp>,
+    /// Tools being installed (Proton, Steam Linux Runtimes): not in the
+    /// library, so kept apart from `apps`, but downloaded the same way.
+    tools: HashMap<AppId, OwnedApp>,
     playing: Option<AppId>,
     /// Process ids of games we started.
     running: HashMap<AppId, u32>,
@@ -487,6 +490,7 @@ async fn online(
         clans: HashMap::new(),
         personas: HashMap::new(),
         apps: HashMap::new(),
+        tools: HashMap::new(),
         playing: None,
         running: HashMap::new(),
         cell_id: info.cell_id,
@@ -1162,6 +1166,11 @@ async fn online(
                     st.pump(sink, &dl_tx);
                     st.save_downloads();
                 }
+                Some(Command::InstallTool(req)) => {
+                    st.queue_tool(req, sink).await;
+                    st.pump(sink, &dl_tx);
+                    st.save_downloads();
+                }
                 Some(Command::PauseDownload { app_id }) => {
                     st.auto_paused = false;
                     st.with_progress(app_id, |p| p.paused.store(true, std::sync::atomic::Ordering::Relaxed));
@@ -1172,7 +1181,7 @@ async fn online(
                     // restart) may have left files: they go too.
                     let running = st.active.as_ref().is_some_and(|a| a.0 == app_id);
                     let queued = st.queue.iter().find(|q| q.app_id == app_id).filter(|_| !running).cloned();
-                    if let (Some(req), Some(app)) = (queued, st.apps.get(&app_id).cloned()) {
+                    if let (Some(req), Some(app)) = (queued, st.apps.get(&app_id).or_else(|| st.tools.get(&app_id)).cloned()) {
                         tokio::task::spawn_blocking(move || crate::download::discard(&req, &app));
                     }
                     st.queue.retain(|q| q.app_id != app_id);
@@ -1513,8 +1522,17 @@ async fn online(
             }
             Some(()) = flush_rx.recv() => st.flush_cloud(sink),
             Some((app_id, result)) = dl_rx.recv() => {
+                let finished_req = st.active_req.clone();
                 st.active = None;
                 st.active_req = None;
+                // A Proton comes with the runtime it asks for.
+                if let (Ok(_), Some(req), Some(tool)) = (&result, &finished_req, st.tools.get(&app_id)) {
+                    let dir = req.library.join("steamapps").join("common").join(if tool.install_dir.is_empty() { &tool.name } else { &tool.install_dir });
+                    if let Some(runtime) = crate::compat::missing_runtime(&dir) {
+                        tracing::info!("{} needs runtime {runtime}: installing it too", tool.name);
+                        st.queue_tool(crate::download::InstallRequest { app_id: runtime, ..req.clone() }, sink).await;
+                    }
+                }
                 st.auto_paused = false;
                 match st.set_aside.take() {
                     // Set aside for another game: back in the queue behind
@@ -2081,6 +2099,40 @@ impl Online {
         }
     }
 
+    /// Queue a Steam tool (Proton, a Steam Linux Runtime): fetch its public
+    /// info, make sure it really is a tool, make sure this account can get
+    /// it, then add it to the download queue.
+    async fn queue_tool(&mut self, req: crate::download::InstallRequest, sink: &Sink) {
+        let app_id = req.app_id;
+        let running = self.active.as_ref().is_some_and(|(a, p)| *a == app_id && !p.cancel.load(std::sync::atomic::Ordering::Relaxed));
+        if running || self.queue.iter().any(|q| q.app_id == app_id) || self.apps.contains_key(&app_id) {
+            return;
+        }
+        let os = crate::download::target_os(&req);
+        let found = match self.tools.get(&app_id) {
+            Some(app) => Some(app.clone()),
+            None => crate::pics::public_app(&self.conn, app_id).await,
+        };
+        let Some(app) = found else {
+            sink(Event::Error(format!("Steam has no information about tool {app_id}")));
+            return;
+        };
+        // Never a game by mistake (a wrong id): only Steam's own tools.
+        if app.kind != "tool" || !(app.name.starts_with("Proton") || app.name.starts_with("Steam Linux Runtime")) {
+            sink(Event::Error(format!("{} ({app_id}) isn't a compatibility tool", app.name)));
+            return;
+        }
+        if let Err(e) = crate::download::ensure_tool_access(&self.conn, &app, &os).await {
+            sink(Event::Error(format!("Couldn't get {}: {e}", app.name)));
+            return;
+        }
+        // So the Downloads page can say what it is.
+        sink(Event::AppNames(vec![(app_id, app.name.clone())]));
+        self.tools.insert(app_id, app);
+        store::remember_library(&req.library);
+        self.queue.push_back(req);
+    }
+
     /// Start the next queued download if nothing is running.
     fn pump(&mut self, sink: &Sink, done: &mpsc::UnboundedSender<(AppId, Result<String, String>)>) {
         // The queue is reported after the next game leaves it, so the one
@@ -2093,7 +2145,7 @@ impl Online {
         sink(Event::DownloadQueue(self.queue.iter().map(|q| q.app_id).collect()));
         let Some(req) = next else { return };
         let app_id = req.app_id;
-        let Some(app) = self.apps.get(&app_id).cloned() else {
+        let Some(app) = self.apps.get(&app_id).or_else(|| self.tools.get(&app_id)).cloned() else {
             let _ = done.send((app_id, Err("Your library is still loading. Try again in a moment.".into())));
             return;
         };
@@ -2169,7 +2221,8 @@ impl Online {
     }
 
     fn save_downloads(&self) {
-        let list: Vec<&crate::download::InstallRequest> = self.active_req.iter().chain(self.queue.iter()).collect();
+        // Tools aren't saved: their info is fetched when they're asked for.
+        let list: Vec<&crate::download::InstallRequest> = self.active_req.iter().chain(self.queue.iter()).filter(|r| !self.tools.contains_key(&r.app_id)).collect();
         let path = self.downloads_path();
         if list.is_empty() {
             let _ = std::fs::remove_file(&path);
@@ -2893,7 +2946,8 @@ impl Online {
             if let (Ok((runner, prefix)), Some(tx)) = (launch::compat_runner(app), self.launch_tx.clone()) {
                 let library = dir.parent().and_then(|c| c.parent()).and_then(|s| s.parent()).map(std::path::Path::to_path_buf);
                 let done = crate::compat::setup_done(&prefix);
-                let steps = library.as_deref().map(|l| crate::installscript::pending_windows(l, app_id, &done)).unwrap_or_default();
+                // Proton brings DirectX, Visual C++ and the rest itself.
+                let steps = library.as_deref().filter(|_| runner.kind != crate::compat::Kind::Proton).map(|l| crate::installscript::pending_windows(l, app_id, &done)).unwrap_or_default();
                 let fresh = !prefix.join("system.reg").is_file();
                 // DirectX 10/11 through DXVK on plain Wine, once per prefix.
                 let dxvk = crate::compat::wants_dxvk(&runner, &crate::compat::load()) && !done.contains(crate::compat::DXVK_STEP);

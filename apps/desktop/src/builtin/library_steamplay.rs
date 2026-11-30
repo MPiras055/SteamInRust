@@ -14,7 +14,7 @@ use ui::{Theme, icons, widgets as w};
 /// Would installing Wine let this game play here? (Windows-only, no
 /// CrossOver or Wine yet, Steam Play on for such games, no anti-cheat.)
 pub(crate) fn wine_would_help(o: &OwnedApp) -> bool {
-    client::compat::SUPPORTED
+    client::compat::CAN_INSTALL_RUNNER
         && client::compat::runners().is_empty()
         && client::compat::install_blocker(o, &client::compat::load(), &[]) == Some(client::compat::Blocker::NoRunner)
         && client::compat::load().other_titles

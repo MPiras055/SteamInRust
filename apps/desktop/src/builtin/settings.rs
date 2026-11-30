@@ -218,7 +218,7 @@ impl Extension for Settings {
                 Section::Notifications => notifications(ui, &t, &self.flags),
                 Section::Library => library(ui, &t, ctx),
                 Section::Downloads => downloads(ui, &t, ctx, &self.flags),
-                Section::Compatibility => compatibility(ui, &t),
+                Section::Compatibility => compatibility(ui, &t, ctx),
                 Section::Cloud => cloud(ui, &t, &self.flags),
                 Section::Accessibility => accessibility(ui, &t, ctx),
                 Section::Appearance => self.appearance(ui, &t, ctx),
@@ -952,20 +952,23 @@ fn downloads(ui: &mut Ui, t: &Theme, ctx: &mut Ctx, flags: &SharedFlags) {
 
 /// Steam Play, like Steam's Compatibility settings: the runners found on
 /// this Mac, the default one, and whether Windows-only games use it.
-fn compatibility(ui: &mut Ui, t: &Theme) {
+fn compatibility(ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
     let mut cfg = client::compat::load();
     let runners = client::compat::runners();
     group(ui, t, t!("Steam Play"), |ui| {
-        ui.label(w::body_m(t, t!("Windows games can run on this Mac through CrossOver or Wine. Games with anti-cheat can't."), t.text_dim));
+        let intro = if cfg!(target_os = "linux") { t!("Windows games can run on this computer through Proton or Wine. Games with anti-cheat can't.") } else { t!("Windows games can run on this Mac through CrossOver or Wine. Games with anti-cheat can't.") };
+        ui.label(w::body_m(t, intro, t.text_dim));
         if switch_row(ui, t, t!("Enable Steam Play for all other titles"), t!("Windows-only games install their Windows version and run through the default tool."), &mut cfg.other_titles) {
             let _ = client::compat::save(&cfg);
         }
-        if switch_row(ui, t, t!("Use DXVK for DirectX 10 and 11 games"), t!("Most DirectX 11 games need it to start with Wine. It's downloaded once (3 MB) the first time a game starts. CrossOver has its own and doesn't use it."), &mut cfg.dxvk) {
+        // Proton brings its own DXVK; the one we download is for the Mac.
+        if cfg!(target_os = "macos") && switch_row(ui, t, t!("Use DXVK for DirectX 10 and 11 games"), t!("Most DirectX 11 games need it to start with Wine. It's downloaded once (3 MB) the first time a game starts. CrossOver has its own and doesn't use it."), &mut cfg.dxvk) {
             let _ = client::compat::save(&cfg);
         }
         if runners.is_empty() {
             row(ui, t, t!("Compatibility tools"), "", |ui| {
-                ui.label(w::body_m(t, t!("None found. Install CrossOver (codeweavers.com) or a Wine build into Applications."), t.text_dim));
+                let none = if cfg!(target_os = "linux") { t!("None found. Install Proton from Steam (Library → Tools), or Wine from your package manager.") } else { t!("None found. Install CrossOver (codeweavers.com) or a Wine build into Applications.") };
+                ui.label(w::body_m(t, none, t.text_dim));
             }, |_| {});
         } else {
             row(ui, t, t!("Default compatibility tool"), t!("Used by Windows games that don't have their own choice in Properties → Compatibility."), |ui| {
@@ -989,6 +992,61 @@ fn compatibility(ui: &mut Ui, t: &Theme) {
             ui.label(w::body_s(t, t!("This copy has no Windows steamclient: Windows games start without achievements or cloud saves."), t.danger));
         }
     });
+    get_tools(ui, t, ctx);
+}
+
+/// Linux: install Proton and the Steam Linux Runtimes it runs in, from Steam.
+fn get_tools(ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
+    let mut tools = client::compat::tools();
+    if tools.is_empty() {
+        return;
+    }
+    // Older Proton versions are offered once Steam has named them "Proton …"
+    // (the ids aren't trusted before that); asked for once per run.
+    static ASKED: std::sync::Once = std::sync::Once::new();
+    ASKED.call_once(|| ctx.send(Command::LoadAppNames { ids: client::compat::candidate_tool_ids() }));
+    for tool in tools.iter_mut().filter(|x| !x.confirmed) {
+        if let Some(name) = ctx.state.app_name(tool.app_id).filter(|n| n.starts_with("Proton")) {
+            tool.name = name.to_string();
+            tool.confirmed = true;
+        }
+    }
+    tools.retain(|x| x.confirmed);
+    group(ui, t, t!("Get compatibility tools"), |ui| {
+        ui.label(w::body_m(t, t!("Proton and the Steam Linux Runtimes it runs in, downloaded from Steam into your library. A Proton comes with the runtime it needs."), t.text_dim));
+        for tool in tools.iter().filter(|x| x.proton).chain(tools.iter().filter(|x| !x.proton)) {
+            row(ui, t, &tool.name, "", |ui| {
+                if tool.installed {
+                    ui.label(w::body_m(t, t!("Already installed"), t.text_dim));
+                } else if w::button(ui, t, Some(icons::DOWNLOAD), t!("Install"), w::Kind::Secondary, w::Size::Sm).clicked() {
+                    install_tool(ctx, tool, &tools);
+                }
+            }, |_| {});
+        }
+    });
+}
+
+/// Queue a tool, after the runtime it needs (when that isn't installed).
+fn install_tool(ctx: &mut Ctx, tool: &client::compat::Tool, all: &[client::compat::Tool]) {
+    let library = ctx.local.libraries.first().cloned().unwrap_or_else(|| ctx.local.steam_root.clone());
+    let steam_root = if ctx.local.steam_root.as_os_str().is_empty() { library.clone() } else { ctx.local.steam_root.clone() };
+    let request = |app_id| {
+        Command::InstallTool(client::download::InstallRequest {
+            app_id,
+            library: library.clone(),
+            steam_root: steam_root.clone(),
+            branch: "public".into(),
+            language: "english".into(),
+            skip_dlc: vec![],
+            add_dlc: vec![],
+            os: String::new(),
+        })
+    };
+    if let Some(runtime) = tool.needs.filter(|id| all.iter().any(|x| x.app_id == *id && !x.installed)) {
+        ctx.send(request(runtime));
+    }
+    ctx.send(request(tool.app_id));
+    ctx.toast(t!("Added to downloads"));
 }
 
 fn cloud(ui: &mut Ui, t: &Theme, flags: &SharedFlags) {

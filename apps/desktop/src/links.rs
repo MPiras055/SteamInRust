@@ -337,11 +337,11 @@ pub fn listen(ctx: egui::Context) -> mpsc::Receiver<String> {
     rx
 }
 
-fn exe() -> String {
+pub(crate) fn exe() -> String {
     std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()
 }
 
-fn config_backup() -> PathBuf {
+pub(crate) fn config_backup() -> PathBuf {
     client::store::config_dir().join("steam-protocol-backup.txt")
 }
 
@@ -400,18 +400,24 @@ pub fn unregister() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn is_default_handler() -> bool {
     false
 }
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn register() -> Result<(), String> {
     Err("Only supported on Windows and macOS for now".into())
 }
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn unregister() -> Result<(), String> {
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[path = "links_linux.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{is_default_handler, register, unregister};
 
 #[cfg(target_os = "macos")]
 pub use mac::{install_url_handler, is_default_handler, register, unregister};

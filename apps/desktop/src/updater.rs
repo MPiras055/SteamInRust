@@ -615,8 +615,13 @@ async fn latest() -> Result<Option<Release>, String> {
     if rel.draft || rel.prerelease {
         return Ok(None);
     }
-    // Windows: the setup; macOS: the disk image (opened from the release page).
+    // Windows: the setup; macOS: the disk image (opened from the release page);
+    // Linux: the tarball, which only tells that a newer version has Linux files
+    // (it's opened from the release page, never installed from here).
     let wanted = |n: &str| {
+        if cfg!(target_os = "linux") {
+            return n.starts_with("SteamInRust-") && n.ends_with("-linux-x86_64.tar.gz");
+        }
         is_safe_setup_name(n)
             && if cfg!(target_os = "macos") {
                 n.starts_with("SteamInRust-") && n.ends_with("-macos.dmg")
@@ -624,7 +629,13 @@ async fn latest() -> Result<Option<Release>, String> {
                 n.starts_with("SteamInRust-Setup") && n.ends_with(".exe")
             }
     };
-    let sums = if cfg!(target_os = "macos") { "SHA256SUMS-macos.txt" } else { "SHA256SUMS.txt" };
+    let sums = if cfg!(target_os = "macos") {
+        "SHA256SUMS-macos.txt"
+    } else if cfg!(target_os = "linux") {
+        "SHA256SUMS-linux.txt"
+    } else {
+        "SHA256SUMS.txt"
+    };
     let Some(setup) = rel.assets.iter().find(|a| wanted(&a.name)) else { return Ok(None) };
     Ok(Some(Release {
         version: rel.tag_name.trim_start_matches('v').to_string(),
