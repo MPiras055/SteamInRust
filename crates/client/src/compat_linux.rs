@@ -88,18 +88,67 @@ fn version(name: &str) -> Vec<u32> {
 /// (it stays up while anything in the prefix runs). Callers add the program
 /// and its arguments, which come after the three set here.
 pub(super) fn proton_command(runner: &Runner, prefix: &Path) -> std::process::Command {
-    const SCRIPT: &str = r#"proton=$1; server=$2; prefix=$3; shift 3
-"$proton" waitforexitandrun "$@"; status=$?
+    const SCRIPT: &str = r#"proton=$1; server=$2; prefix=$3; entry=$4; shift 4
+if [ -n "$entry" ]; then
+  "$entry" --verb=waitforexitandrun -- "$proton" waitforexitandrun "$@"
+else
+  "$proton" waitforexitandrun "$@"
+fi
+status=$?
 [ -x "$server" ] && WINEPREFIX="$prefix" "$server" -w
 exit $status"#;
+    let libraries = library_dirs();
+    let proton_dir = runner.wine.parent().map(Path::to_path_buf).unwrap_or_default();
+    // Like the Steam client: Proton starts inside the Steam Linux Runtime it
+    // asks for (its libraries, not this system's). Without it installed, or
+    // with STEAMINRUST_NO_RUNTIME set, Proton runs on the system itself.
+    let runtime = if std::env::var_os("STEAMINRUST_NO_RUNTIME").is_some() { None } else { runtime_entry(&proton_dir, &libraries) };
     let server = runner.wine.with_file_name("files").join("bin").join("wineserver");
     let mut cmd = std::process::Command::new("sh");
-    cmd.arg("-c").arg(SCRIPT).arg("sh").arg(&runner.wine).arg(server).arg(prefix);
+    cmd.arg("-c").arg(SCRIPT).arg("sh").arg(&runner.wine).arg(server).arg(prefix).arg(runtime.as_deref().unwrap_or(Path::new("")));
     cmd.env("STEAM_COMPAT_DATA_PATH", data_dir(prefix)).env("STEAM_COMPAT_CLIENT_INSTALL_PATH", client_dir());
+    if let Some(entry) = &runtime {
+        // What the container may see: the tools it runs and the libraries.
+        let mut tools = vec![proton_dir.clone()];
+        tools.extend(entry.parent().map(Path::to_path_buf));
+        cmd.env("STEAM_COMPAT_TOOL_PATHS", join_paths(&tools)).env("STEAM_COMPAT_LIBRARY_PATHS", join_paths(&libraries));
+    }
     if std::env::var_os("WINEDEBUG").is_none() {
         cmd.env("WINEDEBUG", "-all");
     }
     cmd
+}
+
+fn join_paths(paths: &[PathBuf]) -> String {
+    paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join(":")
+}
+
+/// Steam's library folders (the Steam folder itself included).
+fn library_dirs() -> Vec<PathBuf> {
+    let Some(root) = local::find_steam_root() else { return Vec::new() };
+    local::library_folders(&root).unwrap_or_else(|_| vec![root])
+}
+
+/// The entry point of the Steam Linux Runtime a Proton asks for in its
+/// `toolmanifest.vdf` (`require_tool_appid`: sniper, soldier, Runtime 4.0…),
+/// from whichever library has it installed.
+fn runtime_entry(proton_dir: &Path, libraries: &[PathBuf]) -> Option<PathBuf> {
+    let manifest = vdf::parse(&std::fs::read_to_string(proton_dir.join("toolmanifest.vdf")).ok()?).ok()?;
+    let id = manifest.path(&["manifest"])?.str("require_tool_appid")?.trim().to_string();
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    libraries.iter().find_map(|lib| {
+        let steamapps = lib.join("steamapps");
+        let acf = vdf::parse(&std::fs::read_to_string(steamapps.join(format!("appmanifest_{id}.acf"))).ok()?).ok()?;
+        let dir = acf.path(&["AppState"])?.str("installdir")?.to_string();
+        // A folder name, never a path out of the library.
+        if dir.is_empty() || dir.contains(['/', '\\']) || dir == ".." {
+            return None;
+        }
+        let entry = steamapps.join("common").join(dir).join("_v2-entry-point");
+        entry.is_file().then_some(entry)
+    })
 }
 
 /// The folder Proton keeps its prefix in (the game's `pfx` is inside it).
@@ -160,6 +209,26 @@ mod tests {
         assert!(status.success());
         let marker = prefix.join("drive_c").join("marker.txt");
         assert!(marker.is_file(), "the Windows program didn't run");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_proton_finds_the_runtime_it_asks_for() {
+        let root = std::env::temp_dir().join(format!("sir-runtime-{}", std::process::id()));
+        let steamapps = root.join("steamapps");
+        let proton = steamapps.join("common").join("Proton 10.0");
+        std::fs::create_dir_all(&proton).unwrap();
+        std::fs::write(proton.join("toolmanifest.vdf"), "\"manifest\"\n{\n \"commandline\" \"/proton %verb%\"\n \"require_tool_appid\" \"1628350\"\n}\n").unwrap();
+        let libs = [root.clone()];
+        assert_eq!(runtime_entry(&proton, &libs), None, "runtime not installed");
+        let rt = steamapps.join("common").join("SteamLinuxRuntime_sniper");
+        std::fs::create_dir_all(&rt).unwrap();
+        std::fs::write(rt.join("_v2-entry-point"), "").unwrap();
+        std::fs::write(steamapps.join("appmanifest_1628350.acf"), "\"AppState\"\n{\n \"installdir\" \"SteamLinuxRuntime_sniper\"\n}\n").unwrap();
+        assert_eq!(runtime_entry(&proton, &libs), Some(rt.join("_v2-entry-point")));
+        // An install folder that tries to leave the library is refused.
+        std::fs::write(steamapps.join("appmanifest_1628350.acf"), "\"AppState\"\n{\n \"installdir\" \"../x\"\n}\n").unwrap();
+        assert_eq!(runtime_entry(&proton, &libs), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 
