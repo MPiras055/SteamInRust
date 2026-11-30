@@ -997,10 +997,21 @@ fn compatibility(ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
 
 /// Linux: install Proton and the Steam Linux Runtimes it runs in, from Steam.
 fn get_tools(ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
-    let tools = client::compat::tools();
+    let mut tools = client::compat::tools();
     if tools.is_empty() {
         return;
     }
+    // Older Proton versions are offered once Steam has named them "Proton …"
+    // (the ids aren't trusted before that); asked for once per run.
+    static ASKED: std::sync::Once = std::sync::Once::new();
+    ASKED.call_once(|| ctx.send(Command::LoadAppNames { ids: client::compat::candidate_tool_ids() }));
+    for tool in tools.iter_mut().filter(|x| !x.confirmed) {
+        if let Some(name) = ctx.state.app_name(tool.app_id).filter(|n| n.starts_with("Proton")) {
+            tool.name = name.to_string();
+            tool.confirmed = true;
+        }
+    }
+    tools.retain(|x| x.confirmed);
     group(ui, t, t!("Get compatibility tools"), |ui| {
         ui.label(w::body_m(t, t!("Proton and the Steam Linux Runtimes it runs in, downloaded from Steam into your library. A Proton comes with the runtime it needs."), t.text_dim));
         for tool in tools.iter().filter(|x| x.proton).chain(tools.iter().filter(|x| !x.proton)) {

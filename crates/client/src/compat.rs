@@ -126,6 +126,30 @@ pub struct Tool {
     pub proton: bool,
     /// The runtime this tool runs inside, by app id.
     pub needs: Option<AppId>,
+    /// Known to be right (it's on this computer's Steam or was checked).
+    /// Others are offered only once Steam has named them "Proton …".
+    pub confirmed: bool,
+}
+
+/// The app ids of Proton versions SteamInRust offers beyond the ones it
+/// knows: to ask Steam for their names before showing them.
+pub fn candidate_tool_ids() -> Vec<AppId> {
+    #[cfg(target_os = "linux")]
+    return linux::candidate_ids();
+    #[cfg(not(target_os = "linux"))]
+    Vec::new()
+}
+
+/// The runtime a Proton installed in `proton_dir` needs that isn't
+/// installed yet (its app id).
+pub fn missing_runtime(proton_dir: &Path) -> Option<AppId> {
+    #[cfg(target_os = "linux")]
+    return linux::missing_runtime(proton_dir);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = proton_dir;
+        None
+    }
 }
 
 /// The tools SteamInRust can install, with what's installed now (Linux).

@@ -1167,28 +1167,7 @@ async fn online(
                     st.save_downloads();
                 }
                 Some(Command::InstallTool(req)) => {
-                    let app_id = req.app_id;
-                    let running = st.active.as_ref().is_some_and(|(a, p)| *a == app_id && !p.cancel.load(std::sync::atomic::Ordering::Relaxed));
-                    if !running && !st.queue.iter().any(|q| q.app_id == app_id) && !st.apps.contains_key(&app_id) {
-                        let os = crate::download::target_os(&req);
-                        let found = match st.tools.get(&app_id) {
-                            Some(app) => Some(app.clone()),
-                            None => crate::pics::public_app(&st.conn, app_id).await,
-                        };
-                        match found {
-                            Some(app) => match crate::download::ensure_tool_access(&st.conn, &app, &os).await {
-                                Ok(()) => {
-                                    // So the Downloads page can say what it is.
-                                    sink(Event::AppNames(vec![(app_id, app.name.clone())]));
-                                    st.tools.insert(app_id, app);
-                                    store::remember_library(&req.library);
-                                    st.queue.push_back(req);
-                                }
-                                Err(e) => sink(Event::Error(format!("Couldn't get {}: {e}", app.name))),
-                            },
-                            None => sink(Event::Error(format!("Steam has no information about tool {app_id}"))),
-                        }
-                    }
+                    st.queue_tool(req, sink).await;
                     st.pump(sink, &dl_tx);
                     st.save_downloads();
                 }
@@ -1543,8 +1522,17 @@ async fn online(
             }
             Some(()) = flush_rx.recv() => st.flush_cloud(sink),
             Some((app_id, result)) = dl_rx.recv() => {
+                let finished_req = st.active_req.clone();
                 st.active = None;
                 st.active_req = None;
+                // A Proton comes with the runtime it asks for.
+                if let (Ok(_), Some(req), Some(tool)) = (&result, &finished_req, st.tools.get(&app_id)) {
+                    let dir = req.library.join("steamapps").join("common").join(if tool.install_dir.is_empty() { &tool.name } else { &tool.install_dir });
+                    if let Some(runtime) = crate::compat::missing_runtime(&dir) {
+                        tracing::info!("{} needs runtime {runtime}: installing it too", tool.name);
+                        st.queue_tool(crate::download::InstallRequest { app_id: runtime, ..req.clone() }, sink).await;
+                    }
+                }
                 st.auto_paused = false;
                 match st.set_aside.take() {
                     // Set aside for another game: back in the queue behind
@@ -2109,6 +2097,40 @@ impl Online {
                 f(p);
             }
         }
+    }
+
+    /// Queue a Steam tool (Proton, a Steam Linux Runtime): fetch its public
+    /// info, make sure it really is a tool, make sure this account can get
+    /// it, then add it to the download queue.
+    async fn queue_tool(&mut self, req: crate::download::InstallRequest, sink: &Sink) {
+        let app_id = req.app_id;
+        let running = self.active.as_ref().is_some_and(|(a, p)| *a == app_id && !p.cancel.load(std::sync::atomic::Ordering::Relaxed));
+        if running || self.queue.iter().any(|q| q.app_id == app_id) || self.apps.contains_key(&app_id) {
+            return;
+        }
+        let os = crate::download::target_os(&req);
+        let found = match self.tools.get(&app_id) {
+            Some(app) => Some(app.clone()),
+            None => crate::pics::public_app(&self.conn, app_id).await,
+        };
+        let Some(app) = found else {
+            sink(Event::Error(format!("Steam has no information about tool {app_id}")));
+            return;
+        };
+        // Never a game by mistake (a wrong id): only Steam's own tools.
+        if app.kind != "tool" || !(app.name.starts_with("Proton") || app.name.starts_with("Steam Linux Runtime")) {
+            sink(Event::Error(format!("{} ({app_id}) isn't a compatibility tool", app.name)));
+            return;
+        }
+        if let Err(e) = crate::download::ensure_tool_access(&self.conn, &app, &os).await {
+            sink(Event::Error(format!("Couldn't get {}: {e}", app.name)));
+            return;
+        }
+        // So the Downloads page can say what it is.
+        sink(Event::AppNames(vec![(app_id, app.name.clone())]));
+        self.tools.insert(app_id, app);
+        store::remember_library(&req.library);
+        self.queue.push_back(req);
     }
 
     /// Start the next queued download if nothing is running.

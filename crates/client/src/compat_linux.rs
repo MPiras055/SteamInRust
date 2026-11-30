@@ -129,15 +129,17 @@ fn library_dirs() -> Vec<PathBuf> {
     local::library_folders(&root).unwrap_or_else(|_| vec![root])
 }
 
+/// The app id of the runtime a Proton's `toolmanifest.vdf` asks for.
+fn required_runtime(proton_dir: &Path) -> Option<u32> {
+    let manifest = vdf::parse(&std::fs::read_to_string(proton_dir.join("toolmanifest.vdf")).ok()?).ok()?;
+    manifest.path(&["manifest"])?.str("require_tool_appid")?.trim().parse().ok()
+}
+
 /// The entry point of the Steam Linux Runtime a Proton asks for in its
 /// `toolmanifest.vdf` (`require_tool_appid`: sniper, soldier, Runtime 4.0…),
 /// from whichever library has it installed.
 fn runtime_entry(proton_dir: &Path, libraries: &[PathBuf]) -> Option<PathBuf> {
-    let manifest = vdf::parse(&std::fs::read_to_string(proton_dir.join("toolmanifest.vdf")).ok()?).ok()?;
-    let id = manifest.path(&["manifest"])?.str("require_tool_appid")?.trim().to_string();
-    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
+    let id = required_runtime(proton_dir)?.to_string();
     libraries.iter().find_map(|lib| {
         let steamapps = lib.join("steamapps");
         let acf = vdf::parse(&std::fs::read_to_string(steamapps.join(format!("appmanifest_{id}.acf"))).ok()?).ok()?;
@@ -166,13 +168,40 @@ const TOOLS: &[(u32, &str, bool, u32)] = &[
     (1391110, "Steam Linux Runtime 2.0 (soldier)", false, 0),
 ];
 
+/// Older Proton releases and Proton Hotfix, by app id. Written from memory,
+/// so none of these is trusted: the settings page only offers one when
+/// Steam itself names that app "Proton …", and the installer refuses
+/// anything that isn't a Steam tool. Which runtime each needs is read from
+/// the Proton once it's installed.
+const CANDIDATES: &[(u32, &str)] = &[
+    (2805730, "Proton 9.0"),
+    (2348590, "Proton 8.0"),
+    (1887720, "Proton 7.0"),
+    (1580130, "Proton 6.3"),
+    (1420170, "Proton 5.13"),
+    (1245040, "Proton 5.0"),
+    (2180100, "Proton Hotfix"),
+];
+
+/// The app ids of [`CANDIDATES`], to ask Steam for their names.
+pub(super) fn candidate_ids() -> Vec<u32> {
+    CANDIDATES.iter().map(|c| c.0).collect()
+}
+
 /// The tools above and whether each is installed in one of Steam's libraries.
 pub(super) fn tools() -> Vec<super::Tool> {
     let libraries = library_dirs();
     TOOLS
         .iter()
-        .map(|&(app_id, name, proton, needs)| super::Tool { app_id, name: name.to_string(), installed: tool_installed(app_id, &libraries), proton, needs: (needs != 0).then_some(needs) })
+        .map(|&(app_id, name, proton, needs)| super::Tool { app_id, name: name.to_string(), installed: tool_installed(app_id, &libraries), proton, needs: (needs != 0).then_some(needs), confirmed: true })
+        .chain(CANDIDATES.iter().map(|&(app_id, name)| super::Tool { app_id, name: name.to_string(), installed: tool_installed(app_id, &libraries), proton: true, needs: None, confirmed: false }))
         .collect()
+}
+
+/// The runtime a Proton in `proton_dir` asks for that isn't installed yet.
+pub(super) fn missing_runtime(proton_dir: &Path) -> Option<u32> {
+    let id = required_runtime(proton_dir)?;
+    (!tool_installed(id, &library_dirs())).then_some(id)
 }
 
 /// Is app `id` installed: an app manifest naming a folder that exists.
